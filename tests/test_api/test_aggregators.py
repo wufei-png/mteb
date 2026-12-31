@@ -93,10 +93,16 @@ def _summary_pl(cols: dict[str, list]) -> pl.DataFrame:
     return pl.DataFrame(cols)
 
 
-def test_build_summary_rows_custom_groups_stay_strict_under_language_filter():
-    """Custom-group scores are never recomputed leniently -- every task in a
-    group must have a score, unlike Mean(Task)/Mean(TaskType), which average
-    over whatever's present after a language filter."""
+@pytest.mark.parametrize(
+    ("primary", "value", "expected"),
+    [
+        ("Mean (Task)", None, 0.7),
+        ("Mean (Subset)", 0.5, 0.5),
+        ("Mean (Subset)", None, None),
+    ],
+)
+def test_build_summary_rows_under_language_filter(primary, value, expected):
+    """Only task and task-type means are recomputed from available tasks."""
     pytest.importorskip("fastapi")
     from mteb.api.aggregators import _build_summary_rows
 
@@ -104,13 +110,13 @@ def test_build_summary_rows_custom_groups_stay_strict_under_language_filter():
         {
             "Model": [FULL_MODEL],
             "Rank (Borda)": [1],
-            "Mean (Task)": [0.5],
+            primary: [value],
             "Mean (TaskType)": [0.5],
             "__cg__WholeDim::G1": [0.5],
             "__cg__ScopedDim::G2": [0.9],
         }
     )
-    summary = SummaryTable(df=summary_pl)
+    summary = SummaryTable(df=summary_pl, primary_metric_col=primary)
     custom_group_cols_by_dim = {
         "WholeDim": ("__cg__WholeDim::G1",),
         "ScopedDim": ("__cg__ScopedDim::G2",),
@@ -118,7 +124,7 @@ def test_build_summary_rows_custom_groups_stay_strict_under_language_filter():
     # Even though the model has a post-filter score for t1 (which feeds
     # WholeDim::G1), that's irrelevant now -- custom groups always keep
     # their strict, polars-computed value.
-    per_task_rows = {FULL_MODEL: {"t1": 0.7}}
+    per_task_rows = {(FULL_MODEL, ""): {"t1": 0.7}}
 
     rows = _build_summary_rows(
         summary_pl,
@@ -126,13 +132,16 @@ def test_build_summary_rows_custom_groups_stay_strict_under_language_filter():
         type_cols=[],
         per_task_rows=per_task_rows,
         trained_on_by_model={},
-        task_to_type={},
+        task_to_type={"t1": "STS"},
         language_filtered=True,
         custom_group_cols_by_dim=custom_group_cols_by_dim,
     )
 
     assert len(rows) == 1
     row = rows[0]
+    assert row.mean_task == expected
+    assert row.mean_task_type == 0.7
+    assert row.scores_by_task_type == {"STS": 0.7}
     assert row.scores_by_custom_group["WholeDim"]["G1"] == 0.5
     assert row.scores_by_custom_group["ScopedDim"]["G2"] == 0.9
 

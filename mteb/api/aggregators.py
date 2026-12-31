@@ -385,9 +385,11 @@ def _build_summary_rows(  # noqa: PLR0914
         }
 
         if language_filtered and scores_by_task:
-            scores_by_task_type, mean_task, mean_type = _recompute_lenient_means(
+            scores_by_task_type, lenient_mean, mean_type = _recompute_lenient_means(
                 scores_by_task, task_to_type
             )
+            if summary.primary_metric_col != "Mean (Subset)":
+                mean_task = lenient_mean
 
         bt_score, bt_score_low, bt_score_high = (row.get(c) for c in _BT_SCORE_COLS)
 
